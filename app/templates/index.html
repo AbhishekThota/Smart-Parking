@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Smart Parking</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  .slots { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
+  .card { flex: 1; border: 1px solid #ddd; border-radius: 8px; padding: 1rem; text-align: center; }
+  .card b { display: block; font-size: 2rem; }
+  form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+  input, select, button { padding: .5rem; font-size: 1rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .5rem; border-bottom: 1px solid #eee; }
+  #msg { min-height: 1.5rem; color: #b00; }
+  img.qr { width: 160px; }
+</style>
+</head>
+<body>
+<h1>Smart Parking</h1>
+<div class="slots">
+  <div class="card">Total<b id="total">-</b></div>
+  <div class="card">Occupied<b id="occupied">-</b></div>
+  <div class="card">Free<b id="free">-</b></div>
+</div>
+
+<form id="gate">
+  <input id="plate" placeholder="Plate e.g. TS09EA1234" required>
+  <select id="type"><option>car</option><option>bike</option><option>truck</option></select>
+  <button type="button" onclick="gate('entry')">Entry</button>
+  <button type="button" onclick="gate('exit')">Exit</button>
+</form>
+<div id="msg"></div>
+<div id="bill"></div>
+
+<h2>Sessions</h2>
+<table><thead><tr><th>Plate</th><th>Type</th><th>Entry</th><th>Status</th><th>Amount</th></tr></thead>
+<tbody id="rows"></tbody></table>
+
+<script>
+async function refresh() {
+  const s = await (await fetch('/api/slots')).json();
+  for (const k of ['total', 'occupied', 'free']) document.getElementById(k).textContent = s[k];
+  const rows = await (await fetch('/api/sessions')).json();
+  document.getElementById('rows').innerHTML = rows.map(r =>
+    `<tr><td>${r.plate}</td><td>${r.vehicle_type}</td><td>${new Date(r.entry_time).toLocaleString()}</td>
+     <td>${r.status}</td><td>${r.amount ?? ''}</td></tr>`).join('');
+}
+async function gate(kind) {
+  const msg = document.getElementById('msg'), bill = document.getElementById('bill');
+  msg.textContent = ''; bill.innerHTML = '';
+  const res = await fetch('/api/' + kind, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({plate: document.getElementById('plate').value, vehicle_type: document.getElementById('type').value})
+  });
+  const data = await res.json();
+  if (!res.ok) { msg.textContent = data.error; return; }
+  if (kind === 'exit' && data.status === 'awaiting_payment') {
+    bill.innerHTML = `<p>Amount due: Rs ${data.amount} for ${data.hours_billed} h</p>
+      <img class="qr" src="/api/bills/${data.id}/qr" alt="UPI QR">
+      <button onclick="pay('${data.id}')">Mark paid</button>`;
+  }
+  refresh();
+}
+async function pay(id) {
+  await fetch(`/api/bills/${id}/pay`, {method: 'POST'});
+  document.getElementById('bill').innerHTML = '<p>Paid.</p>';
+  refresh();
+}
+refresh();
+</script>
+</body>
+</html>
